@@ -1,0 +1,39 @@
+{
+  "experiment_id": "EXP-001",
+  "split": "single",
+  "root_cause_service": "inventory",
+  "fault_type": "high_latency",
+  "affected_services": [
+    "orders",
+    "gateway"
+  ],
+  "fault_params": {
+    "latency_ms": 1500
+  },
+  "warmup_start": "2026-12-07T10:00:00.000Z",
+  "fault_start": "2026-12-07T10:00:20.000Z",
+  "fault_end": "2026-12-07T10:00:50.000Z",
+  "recovery_end": "2026-12-07T10:01:00.000Z",
+  "evidence_records": [
+    "EXP-001:gateway:177",
+    "EXP-001:gateway:178",
+    "EXP-001:gateway:181",
+    "EXP-001:gateway:183",
+    "EXP-001:gateway:184",
+    "EXP-001:gateway:189",
+    "EXP-001:gateway:190",
+    "EXP-001:gateway:192",
+    "EXP-001:gateway:196",
+    "EXP-001:gateway:201",
+    "EXP-001:gateway:204",
+    "EXP-001:gateway:205",
+    "EXP-001:gateway:212",
+    "EXP-001:gateway:213",
+    "EXP-001:gateway:215",
+    "EXP-001:gateway:217",
+    "EXP-001:gateway:220",
+    "EXP-001:gateway:224",
+    "EXP-001:gateway:230",
+    "EXP-001:gateway:231"
+  ]
+}

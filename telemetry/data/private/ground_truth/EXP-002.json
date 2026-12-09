@@ -1,0 +1,38 @@
+{
+  "experiment_id": "EXP-002",
+  "split": "single",
+  "root_cause_service": "orders",
+  "fault_type": "db_pool_exhaustion",
+  "affected_services": [
+    "gateway"
+  ],
+  "fault_params": {
+    "held_conns": 9
+  },
+  "warmup_start": "2026-12-07T10:10:00.000Z",
+  "fault_start": "2026-12-07T10:10:20.000Z",
+  "fault_end": "2026-12-07T10:10:50.000Z",
+  "recovery_end": "2026-12-07T10:11:00.000Z",
+  "evidence_records": [
+    "EXP-002:gateway:179",
+    "EXP-002:gateway:198",
+    "EXP-002:gateway:200",
+    "EXP-002:gateway:203",
+    "EXP-002:gateway:213",
+    "EXP-002:gateway:235",
+    "EXP-002:gateway:237",
+    "EXP-002:gateway:239",
+    "EXP-002:gateway:245",
+    "EXP-002:gateway:247",
+    "EXP-002:gateway:249",
+    "EXP-002:gateway:281",
+    "EXP-002:gateway:299",
+    "EXP-002:gateway:323",
+    "EXP-002:gateway:333",
+    "EXP-002:gateway:341",
+    "EXP-002:gateway:351",
+    "EXP-002:gateway:355",
+    "EXP-002:gateway:367",
+    "EXP-002:gateway:381"
+  ]
+}
