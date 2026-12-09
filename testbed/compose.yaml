@@ -1,0 +1,96 @@
+name: rca-testbed
+
+x-go-service: &go-service
+  restart: "no"
+  networks: [rca-net]
+  deploy:
+    resources:
+      limits:
+        cpus: "1"
+        memory: 256M
+
+x-go-env: &go-env
+  GOMEMLIMIT: 200MiB
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: ${POSTGRES_CONTAINER:-postgres}
+    restart: "no"
+    networks: [rca-net]
+    environment:
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 1G
+
+  inventory:
+    <<: *go-service
+    build: { context: ., args: { SERVICE: inventory } }
+    image: rca-testbed/inventory
+    container_name: inventory
+    ports: ["8082:8082"]
+    environment:
+      <<: *go-env
+      PORT: "8082"
+      DATABASE_URL: postgres://inventory:inventory@postgres:5432/inventory?sslmode=disable
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  payments:
+    <<: *go-service
+    build: { context: ., args: { SERVICE: payments } }
+    image: rca-testbed/payments
+    container_name: payments
+    ports: ["8083:8083"]
+    environment:
+      <<: *go-env
+      PORT: "8083"
+      DATABASE_URL: postgres://payments:payments@postgres:5432/payments?sslmode=disable
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  orders:
+    <<: *go-service
+    build: { context: ., args: { SERVICE: orders } }
+    image: rca-testbed/orders
+    container_name: orders
+    ports: ["8081:8081"]
+    environment:
+      <<: *go-env
+      PORT: "8081"
+      DATABASE_URL: postgres://orders:orders@postgres:5432/orders?sslmode=disable
+      INVENTORY_URL: http://inventory:8082
+      PAYMENTS_URL: http://payments:8083
+    depends_on:
+      postgres: { condition: service_healthy }
+      inventory: { condition: service_started }
+      payments: { condition: service_started }
+
+  gateway:
+    <<: *go-service
+    build: { context: ., args: { SERVICE: gateway } }
+    image: rca-testbed/gateway
+    container_name: gateway
+    ports: ["8080:8080"]
+    environment:
+      <<: *go-env
+      PORT: "8080"
+      INVENTORY_URL: http://inventory:8082
+      ORDERS_URL: http://orders:8081
+    depends_on:
+      inventory: { condition: service_started }
+      orders: { condition: service_started }
+
+networks:
+  rca-net:
+    name: rca-net
