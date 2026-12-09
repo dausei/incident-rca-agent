@@ -1,0 +1,31 @@
+# One switch between mock and real data: data.mode (or --mode on the CLI).
+data:
+  mode: mock              # mock | real
+  splits: null            # e.g. [single, cascade]; null = all
+  telemetry_dir: auto     # Daulet's telemetry/ folder; auto = ./telemetry or ../telemetry
+  mock:
+    data_dir: data        # inside telemetry/: Daulet's mock (7 experiments)
+  real:
+    data_dir: data_real   # inside telemetry/: collector output from the testbed, when ready
+
+methods:
+  - name: random
+    params:
+      seed: 0
+  - name: rules
+    params:
+      rules_path: rules/b1_rules.yaml
+  - name: baro          # needs: pip install fse-baro
+  - name: llm           # B2: one LLM call per incident, no tools
+    enabled: false      # true to run; costs money (see price below)
+    params:
+      provider: anthropic        # anthropic | mock (mock = no network, for dry runs)
+      model: claude-opus-5-5
+      effort: medium             # low | medium | high | xhigh | max
+      max_tokens: 8000
+      fallbacks: true            # retry on a fallback model if the request is declined
+      price_per_mtok: {input: 4.0, output: 20.0}   # USD per 1M tokens, for cost_usd
+      max_log_lines_per_service: 5
+  # The agent is added later.
+
+output_dir: results

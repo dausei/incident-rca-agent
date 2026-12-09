@@ -1,0 +1,19 @@
+{
+  "schema_version": "1.0",
+  "incident_id": "EXP-002",
+  "status": "ok",
+  "root_cause_service": "inventory",
+  "service_ranking": ["inventory", "orders", "gateway", "payments"],
+  "fault_type": "db_pool_exhaustion",
+  "confidence": 0.8,
+  "affected_services": ["orders", "gateway"],
+  "evidence": [
+    {"source": "log", "record_id": "EXP-002:inventory:412", "service": "inventory",
+     "timestamp": "2026-12-07T10:20:31.512Z", "quote": "pool_timeout"},
+    {"source": "metric", "record_id": null, "service": "inventory", "metric": "db_pool_in_use",
+     "labels": null, "window": {"from": "2026-12-07T10:20:25Z", "to": "2026-12-07T10:20:55Z"}, "value": 10}
+  ],
+  "next_check": "Check which queries in inventory hold DB connections longest.",
+  "usage": {"input_tokens": 42000, "output_tokens": 1800, "cost_usd": 0.204,
+            "latency_s": 38.5, "tool_calls": 9, "model": "claude-opus-5-5"}
+}
