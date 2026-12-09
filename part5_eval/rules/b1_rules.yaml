@@ -1,0 +1,21 @@
+# B1 rules over per-service features (rca_eval/methods/features.py).
+# Thresholds are PLACEHOLDERS checked against Daulet's 7 mock experiments.
+# Tune them only on the 30 tuning incidents; never on cascades.
+#
+# A rule fires on a service when feature >= threshold.
+# Rules are checked top to bottom; on one service the first rule that fires
+# gives the fault type, so specific causes go before generic symptoms.
+
+reference_s: 15       # first seconds of the window = normal operation
+step_s: 5             # step for p95 series
+culprit: downstream   # downstream | strongest  (how to pick among several fired services)
+
+rules:
+  - {name: service_down,    fault_type: crash,              feature: up_zero_count,      threshold: 3}
+  - {name: scrapes_missing, fault_type: crash,              feature: scrape_gap_s,       threshold: 5}
+  - {name: pool_full,       fault_type: db_pool_exhaustion, feature: pool_util_max,      threshold: 0.9}
+  - {name: pool_wait,       fault_type: db_slow,            feature: pool_wait_rate_max, threshold: 1.0}
+  - {name: cpu_saturated,   fault_type: cpu_hog,            feature: cpu_max_percent,    threshold: 80}
+  - {name: memory_growth,   fault_type: memory_leak,        feature: memory_growth,      threshold: 1.5}
+  - {name: errors_5xx,      fault_type: error_rate,         feature: error_ratio,        threshold: 0.2}
+  - {name: latency_spike,   fault_type: high_latency,       feature: p95_ratio,          threshold: 5}
