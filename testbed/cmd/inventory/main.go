@@ -99,39 +99,47 @@ func (a *app) reserve(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var body []byte
-	err := a.db.Run(r.Context(), "update", "products", func(ctx context.Context, c *pgxpool.Conn) error {
-		return pgx.BeginFunc(ctx, c, func(tx pgx.Tx) error {
-			var res reservation
-			// A retry racing the first attempt blocks on the unique key and then reads the committed answer.
-			err := tx.QueryRow(ctx, `INSERT INTO reservations (request_id) VALUES ($1)
+	err := a.db.InTx(r.Context(), func(t *db.Tx) error {
+		var res reservation
+		// A retry racing the first attempt blocks on the unique key and then reads the committed answer.
+		err := t.Run("insert", "reservations", func(ctx context.Context, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `INSERT INTO reservations (request_id) VALUES ($1)
 				ON CONFLICT (request_id) DO NOTHING RETURNING reservation_id`, rid).Scan(&res.ReservationID)
-			if errors.Is(err, pgx.ErrNoRows) {
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return t.Run("select", "reservations", func(ctx context.Context, tx pgx.Tx) error {
 				return tx.QueryRow(ctx, `SELECT response FROM reservations WHERE request_id = $1`, rid).Scan(&body)
+			})
+		}
+		if err != nil {
+			return err
+		}
+		for _, it := range items {
+			var price int64
+			err := t.Run("update", "products", func(ctx context.Context, tx pgx.Tx) error {
+				return tx.QueryRow(ctx, `UPDATE products SET stock = stock - $2
+					WHERE product_id = $1 AND stock >= $2 RETURNING price_cents`, it.ProductID, it.Qty).Scan(&price)
+			})
+			if errors.Is(err, pgx.ErrNoRows) {
+				var exists bool
+				if err := t.Run("select", "products", func(ctx context.Context, tx pgx.Tx) error {
+					return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM products WHERE product_id = $1)`, it.ProductID).Scan(&exists)
+				}); err != nil {
+					return err
+				}
+				if exists {
+					return errOutOfStock
+				}
+				return errNotFound
 			}
 			if err != nil {
 				return err
 			}
-			for _, it := range items {
-				var price int64
-				err := tx.QueryRow(ctx, `UPDATE products SET stock = stock - $2
-					WHERE product_id = $1 AND stock >= $2 RETURNING price_cents`, it.ProductID, it.Qty).Scan(&price)
-				if errors.Is(err, pgx.ErrNoRows) {
-					var exists bool
-					if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM products WHERE product_id = $1)`, it.ProductID).Scan(&exists); err != nil {
-						return err
-					}
-					if exists {
-						return db.Abort(errOutOfStock)
-					}
-					return db.Abort(errNotFound)
-				}
-				if err != nil {
-					return err
-				}
-				res.TotalCents += price * it.Qty
-			}
-			body, _ = json.Marshal(res)
-			_, err = tx.Exec(ctx, `UPDATE reservations SET total_cents = $2, response = $3 WHERE reservation_id = $1`,
+			res.TotalCents += price * it.Qty
+		}
+		body, _ = json.Marshal(res)
+		return t.Run("update", "reservations", func(ctx context.Context, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `UPDATE reservations SET total_cents = $2, response = $3 WHERE reservation_id = $1`,
 				res.ReservationID, res.TotalCents, string(body))
 			return err
 		})

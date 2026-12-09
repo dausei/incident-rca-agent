@@ -71,16 +71,69 @@ func Connect(ctx context.Context, url string, log *telemetry.Logger, m *telemetr
 
 type QueryFunc func(ctx context.Context, c *pgxpool.Conn) error
 
-type abortError struct{ err error }
+type TxFunc func(ctx context.Context, tx pgx.Tx) error
 
-func (e abortError) Error() string { return e.err.Error() }
-func (e abortError) Unwrap() error { return e.err }
-
-// Abort rolls back a transaction for a business reason (not found, no stock); the query itself counts as ok.
-func Abort(err error) error { return abortError{err} }
-
-// Run executes one logged query: op and table go to the db_query line, fn does the actual SQL.
+// Run executes one logged query on its own connection: op and table go to the db_query line, fn does the SQL.
 func (d *DB) Run(ctx context.Context, op, table string, fn QueryFunc) error {
+	conn, wait, err := d.acquire(ctx, op, table)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+	return d.query(ctx, op, table, wait, func(qctx context.Context) error { return fn(qctx, conn) })
+}
+
+// Tx logs every statement as its own db_query; the connection is taken by the first one, so only it carries pool wait.
+type Tx struct {
+	d    *DB
+	ctx  context.Context
+	conn *pgxpool.Conn
+	tx   pgx.Tx
+}
+
+// InTx commits when fn returns nil and rolls back otherwise; BEGIN and COMMIT are not logged.
+func (d *DB) InTx(ctx context.Context, fn func(t *Tx) error) error {
+	t := &Tx{d: d, ctx: ctx}
+	err := fn(t)
+	if t.conn == nil {
+		return err
+	}
+	defer t.conn.Release()
+	if t.tx == nil {
+		return err
+	}
+	cctx, cancel := context.WithTimeout(ctx, QueryTimeout)
+	defer cancel()
+	if err != nil {
+		_ = t.tx.Rollback(cctx)
+		return err
+	}
+	return t.tx.Commit(cctx)
+}
+
+func (t *Tx) Run(op, table string, fn TxFunc) error {
+	var wait time.Duration
+	if t.conn == nil {
+		conn, w, err := t.d.acquire(t.ctx, op, table)
+		if err != nil {
+			return err
+		}
+		t.conn, wait = conn, w
+	}
+	return t.d.query(t.ctx, op, table, wait, func(qctx context.Context) error {
+		if t.tx == nil {
+			tx, err := t.conn.Begin(qctx)
+			if err != nil {
+				return err
+			}
+			t.tx = tx
+		}
+		return fn(qctx, t.tx)
+	})
+}
+
+// acquire logs the db_query line itself when no connection could be taken.
+func (d *DB) acquire(ctx context.Context, op, table string) (*pgxpool.Conn, time.Duration, error) {
 	start := time.Now()
 	actx, cancel := context.WithTimeout(ctx, AcquireTimeout)
 	conn, err := d.Pool.Acquire(actx)
@@ -94,24 +147,27 @@ func (d *DB) Run(ctx context.Context, op, table string, fn QueryFunc) error {
 			err = fmt.Errorf("pool acquire timeout after %s", AcquireTimeout)
 		}
 		d.record(ctx, op, table, outcome, wait, 0, err)
-		return err
+		return nil, wait, err
 	}
-	defer conn.Release()
+	return conn, wait, nil
+}
 
-	qstart := time.Now()
-	qctx, qcancel := context.WithTimeout(ctx, QueryTimeout)
-	defer qcancel()
+func (d *DB) query(ctx context.Context, op, table string, wait time.Duration, fn func(context.Context) error) error {
+	start := time.Now()
+	qctx, cancel := context.WithTimeout(ctx, QueryTimeout)
+	defer cancel()
+	var err error
 	if d.Faults != nil {
 		err = d.Faults.BeforeQuery(qctx)
 	}
 	if err == nil {
-		err = fn(qctx, conn)
+		err = fn(qctx)
 	}
-	latency := time.Since(qstart)
+	latency := time.Since(start)
 
 	outcome := "ok"
 	switch {
-	case err == nil, errors.Is(err, pgx.ErrNoRows), errors.As(err, new(abortError)):
+	case err == nil, errors.Is(err, pgx.ErrNoRows):
 	case ctx.Err() == nil && (errors.Is(err, context.DeadlineExceeded) || qctx.Err() != nil):
 		outcome = "timeout"
 		err = fmt.Errorf("query timeout after %s", QueryTimeout)

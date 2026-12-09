@@ -100,23 +100,26 @@ func (a *app) create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var orderID int64
-	err = a.db.Run(r.Context(), "insert", "orders", func(ctx context.Context, c *pgxpool.Conn) error {
-		return pgx.BeginFunc(ctx, c, func(tx pgx.Tx) error {
-			err := tx.QueryRow(ctx, `INSERT INTO orders (user_id, status, total_cents, reservation_id, charge_id, request_id)
+	err = a.db.InTx(r.Context(), func(t *db.Tx) error {
+		err := t.Run("insert", "orders", func(ctx context.Context, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `INSERT INTO orders (user_id, status, total_cents, reservation_id, charge_id, request_id)
 				VALUES ($1, 'confirmed', $2, $3, $4, $5) RETURNING order_id`,
 				req.UserID, res.TotalCents, res.ReservationID, charge.ChargeID, telemetry.RequestID(ctx)).Scan(&orderID)
-			if err != nil {
+		})
+		if err != nil {
+			return err
+		}
+		for _, it := range req.Items {
+			if err := t.Run("insert", "order_items", func(ctx context.Context, tx pgx.Tx) error {
+				_, err := tx.Exec(ctx, `INSERT INTO order_items (order_id, product_id, qty) VALUES ($1, $2, $3)
+					ON CONFLICT (order_id, product_id) DO UPDATE SET qty = order_items.qty + EXCLUDED.qty`,
+					orderID, it.ProductID, it.Qty)
+				return err
+			}); err != nil {
 				return err
 			}
-			for _, it := range req.Items {
-				if _, err := tx.Exec(ctx, `INSERT INTO order_items (order_id, product_id, qty) VALUES ($1, $2, $3)
-					ON CONFLICT (order_id, product_id) DO UPDATE SET qty = order_items.qty + EXCLUDED.qty`,
-					orderID, it.ProductID, it.Qty); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
+		}
+		return nil
 	})
 	if err != nil {
 		service.WriteError(w, r, http.StatusInternalServerError, "internal", "internal error")

@@ -64,35 +64,45 @@ func (a *app) charge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err = a.db.Run(r.Context(), "update", "accounts", func(ctx context.Context, c *pgxpool.Conn) error {
-		return pgx.BeginFunc(ctx, c, func(tx pgx.Tx) error {
-			var chargeID int64
-			// A retry racing the first attempt blocks on the unique key and then reads the committed answer.
-			err := tx.QueryRow(ctx, `INSERT INTO charges (request_id, user_id, amount_cents) VALUES ($1, $2, $3)
+	err = a.db.InTx(r.Context(), func(t *db.Tx) error {
+		var chargeID int64
+		// A retry racing the first attempt blocks on the unique key and then reads the committed answer.
+		err := t.Run("insert", "charges", func(ctx context.Context, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `INSERT INTO charges (request_id, user_id, amount_cents) VALUES ($1, $2, $3)
 				ON CONFLICT (request_id) DO NOTHING RETURNING charge_id`, rid, req.UserID, req.AmountCents).Scan(&chargeID)
-			if errors.Is(err, pgx.ErrNoRows) {
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return t.Run("select", "charges", func(ctx context.Context, tx pgx.Tx) error {
 				return tx.QueryRow(ctx, `SELECT response FROM charges WHERE request_id = $1`, rid).Scan(&body)
-			}
-			if err != nil {
-				return err
-			}
+			})
+		}
+		if err != nil {
+			return err
+		}
+		var charged int64
+		if err := t.Run("update", "accounts", func(ctx context.Context, tx pgx.Tx) error {
 			tag, err := tx.Exec(ctx, `UPDATE accounts SET balance_cents = balance_cents - $2
 				WHERE user_id = $1 AND balance_cents >= $2`, req.UserID, req.AmountCents)
-			if err != nil {
+			charged = tag.RowsAffected()
+			return err
+		}); err != nil {
+			return err
+		}
+		if charged == 0 {
+			var exists bool
+			if err := t.Run("select", "accounts", func(ctx context.Context, tx pgx.Tx) error {
+				return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM accounts WHERE user_id = $1)`, req.UserID).Scan(&exists)
+			}); err != nil {
 				return err
 			}
-			if tag.RowsAffected() == 0 {
-				var exists bool
-				if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM accounts WHERE user_id = $1)`, req.UserID).Scan(&exists); err != nil {
-					return err
-				}
-				if exists {
-					return db.Abort(errDeclined)
-				}
-				return db.Abort(errNoUser)
+			if exists {
+				return errDeclined
 			}
-			body, _ = json.Marshal(map[string]int64{"charge_id": chargeID})
-			_, err = tx.Exec(ctx, `UPDATE charges SET response = $2 WHERE charge_id = $1`, chargeID, string(body))
+			return errNoUser
+		}
+		body, _ = json.Marshal(map[string]int64{"charge_id": chargeID})
+		return t.Run("update", "charges", func(ctx context.Context, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `UPDATE charges SET response = $2 WHERE charge_id = $1`, chargeID, string(body))
 			return err
 		})
 	})
