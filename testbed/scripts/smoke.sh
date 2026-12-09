@@ -52,6 +52,23 @@ check "all four ready within 60 s" wait_ready 60 "${SERVICES[@]}"
 r=$(order)
 check "baseline order 201" test "$(code_of "$r")" = 201
 
+echo "== db_query per statement and catch-all"
+rid=$(cat /proc/sys/kernel/random/uuid)
+check "order with known request id 201" test "$(status -X POST "$GW/api/orders" -H "X-Request-ID: $rid" \
+	-d '{"user_id":2,"items":[{"product_id":4,"qty":1},{"product_id":9,"qty":2}]}')" = 201
+for s in orders:3 inventory:5 payments:4; do
+	svc=${s%:*} want=${s#*:}
+	got=$(docker logs "$svc" 2>&1 | jq -c --arg id "$rid" 'select(.event == "db_query" and .request_id == $id)' | wc -l)
+	check "$svc wrote $want db_query lines for the order (got $got)" test "$got" -eq "$want"
+	check "$svc pool_wait_ms is 0 after the first statement" sh -c "docker logs $svc 2>&1 | jq -s -e --arg id $rid '[.[] | select(.event == \"db_query\" and .request_id == \$id)] | .[2:] | all(.pool_wait_ms == 0)' >/dev/null"
+done
+r=$(curl -s -w '\n%{http_code}' "$GW/api/nope")
+check "unknown route 404 not_found JSON" test "$(code_of "$r") $(err_of "$r")" = "404 not_found"
+r=$(curl -s -w '\n%{http_code}' -X DELETE "$GW/api/orders")
+check "wrong method 405 method_not_allowed JSON" test "$(code_of "$r") $(err_of "$r")" = "405 method_not_allowed"
+check "catch-all is not logged" sh -c "! docker logs gateway 2>&1 | jq -e 'select(.event == \"http_request\" and (.status == 405 or (.route | test(\"nope\"))))' >/dev/null"
+check "catch-all is not measured" sh -c "! curl -s $GW/metrics | grep -Eq 'nope|status=\"405\"'"
+
 echo "== faults: start, effect, stop"
 f="$RUN-latency"
 check "high_latency start 201" test "$(fault inventory "$f" high_latency '{"latency_ms":300}')" = 201
